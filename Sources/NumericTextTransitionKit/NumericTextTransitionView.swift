@@ -1,5 +1,6 @@
 #if canImport(UIKit) || canImport(AppKit)
 import Foundation
+import QuartzCore
 
 #if canImport(UIKit)
 import UIKit
@@ -23,6 +24,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
     private var animationGeneration = 0
     private var font: PlatformFont = .numericTextTransitionDefault
     private var textColor: PlatformColor = .numericTextTransitionDefaultText
+    private var drawingOffset = CGPoint.zero
 
     public convenience init(
         text: String = "",
@@ -69,6 +71,15 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         invalidateDisplayAndIntrinsicContentSize()
     }
 
+    func setDrawingOffset(_ drawingOffset: CGPoint) {
+        guard self.drawingOffset != drawingOffset else {
+            return
+        }
+
+        self.drawingOffset = drawingOffset
+        invalidateDisplayAndIntrinsicContentSize()
+    }
+
     private func setText(_ newText: String, animated: Bool) {
         if !hasAppliedInitialText {
             hasAppliedInitialText = true
@@ -90,7 +101,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         let changes = NumericTextDiff.changes(from: oldText, to: newText)
         let removals = changes.filter { $0.kind == .removal }
         let insertions = changes.filter { $0.kind == .insertion }
-        let outgoingSnapshots = textLayout.snapshots(for: removals, viewBounds: effectiveBounds)
+        let outgoingSnapshots = textLayout.snapshots(
+            for: removals,
+            viewBounds: effectiveBounds,
+            drawingOffset: drawingOffset
+        )
 
         currentText = newText
         let hiddenRanges = animated ? insertions.map(\.range) : []
@@ -102,7 +117,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         }
 
         let incomingSnapshotBounds = boundsForIncomingSnapshots(oldIntrinsicSize: oldIntrinsicSize)
-        let incomingSnapshots = textLayout.snapshots(for: insertions, viewBounds: incomingSnapshotBounds)
+        let incomingSnapshots = textLayout.snapshots(
+            for: insertions,
+            viewBounds: incomingSnapshotBounds,
+            drawingOffset: drawingOffset
+        )
         let snapshots = outgoingSnapshots + incomingSnapshots
 
         guard !snapshots.isEmpty else {
@@ -119,65 +138,87 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
 
         let resolvedTransition = transition.resolved
         let overlays = snapshots.map { snapshot in
-            let overlayView = NumericTextOverlayView(
-                text: snapshot.character,
-                font: font,
-                textColor: textColor,
-                drawOffset: snapshot.drawOffset
-            )
+            let overlayView = NumericTextOverlayView(snapshot: snapshot)
             overlayView.frame = startingFrame(
                 for: snapshot,
                 originalFrame: snapshot.frame,
                 transition: resolvedTransition
             )
-            overlayView.alphaForPlatform = snapshot.kind == .insertion ? 0 : 1
+            overlayView.opacityForAnimation = snapshot.kind == .insertion ? 0 : 1
             addSubview(overlayView)
             return overlayView
         }
         overlayViews = overlays
 
-        #if canImport(UIKit)
-        let animations = {
+        animateWithCoreAnimation(
+            snapshots: snapshots,
+            overlays: overlays,
+            transition: resolvedTransition,
+            generation: generation
+        )
+    }
+
+    private func animateWithCoreAnimation(
+        snapshots: [NumericTextSnapshot],
+        overlays: [NumericTextOverlayView],
+        transition: ResolvedNumericTextTransition,
+        generation: Int
+    ) {
+        let duration = max(transition.duration, 0)
+        let timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+        guard duration > 0 else {
             for (snapshot, overlayView) in zip(snapshots, overlays) {
-                overlayView.alphaForPlatform = snapshot.kind == .insertion ? 1 : 0
-                overlayView.frame = self.endingFrame(
+                overlayView.frame = endingFrame(
                     for: snapshot,
                     originalFrame: overlayView.frame,
                     targetFrame: snapshot.frame,
-                    transition: resolvedTransition
+                    transition: transition
                 )
+                overlayView.opacityForAnimation = snapshot.kind == .insertion ? 1 : 0
             }
+            finishAnimationIfCurrent(generation: generation)
+            return
         }
 
-        UIView.animate(
-            withDuration: max(resolvedTransition.duration, 0),
-            delay: 0,
-            options: [.beginFromCurrentState, .curveEaseInOut],
-            animations: animations,
-            completion: { [weak self] _ in
-                self?.finishAnimationIfCurrent(generation: generation)
-            }
-        )
-        #elseif canImport(AppKit)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = max(resolvedTransition.duration, 0)
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-
-            for (snapshot, overlayView) in zip(snapshots, overlays) {
-                overlayView.animator().alphaValue = snapshot.kind == .insertion ? 1 : 0
-                overlayView.animator().frame = self.endingFrame(
-                    for: snapshot,
-                    originalFrame: overlayView.frame,
-                    targetFrame: snapshot.frame,
-                    transition: resolvedTransition
-                )
-            }
-        } completionHandler: {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock {
             Task { @MainActor [weak self] in
                 self?.finishAnimationIfCurrent(generation: generation)
             }
         }
-        #endif
+
+        for (snapshot, overlayView) in zip(snapshots, overlays) {
+            let layer = overlayView.animationLayer
+            let startingPosition = layer.position
+            let startingOpacity = layer.opacity
+
+            overlayView.frame = endingFrame(
+                for: snapshot,
+                originalFrame: overlayView.frame,
+                targetFrame: snapshot.frame,
+                transition: transition
+            )
+            overlayView.opacityForAnimation = snapshot.kind == .insertion ? 1 : 0
+
+            let positionAnimation = CABasicAnimation(keyPath: "position")
+            positionAnimation.fromValue = NSValue.numericTextTransitionValue(point: startingPosition)
+            positionAnimation.toValue = NSValue.numericTextTransitionValue(point: layer.position)
+            positionAnimation.duration = duration
+            positionAnimation.timingFunction = timingFunction
+
+            let opacityAnimation = CABasicAnimation(keyPath: "opacity")
+            opacityAnimation.fromValue = NSNumber(value: startingOpacity)
+            opacityAnimation.toValue = NSNumber(value: layer.opacity)
+            opacityAnimation.duration = duration
+            opacityAnimation.timingFunction = timingFunction
+
+            layer.add(positionAnimation, forKey: "NumericTextTransition.position")
+            layer.add(opacityAnimation, forKey: "NumericTextTransition.opacity")
+        }
+
+        CATransaction.commit()
     }
 
     private func finishAnimationIfCurrent(generation: Int) {
@@ -316,7 +357,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
             return
         }
 
-        textLayout.draw(in: context, bounds: bounds)
+        textLayout.draw(in: context, bounds: bounds, drawingOffset: drawingOffset)
     }
 
     public override func layoutSubviews() {
@@ -338,7 +379,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
             return
         }
 
-        textLayout.draw(in: context, bounds: bounds)
+        textLayout.draw(in: context, bounds: bounds, drawingOffset: drawingOffset)
     }
 
     public override func layout() {
@@ -359,16 +400,14 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
 
 @MainActor
 private final class NumericTextOverlayView: PlatformView {
-    private let text: String
-    private let font: PlatformFont
-    private let textColor: PlatformColor
-    private let drawOffset: CGPoint
+    private let textLayout: TextKitTextLayout
+    private let containerBounds: CGRect
+    private let drawingOffset: CGPoint
 
-    init(text: String, font: PlatformFont, textColor: PlatformColor, drawOffset: CGPoint) {
-        self.text = text
-        self.font = font
-        self.textColor = textColor
-        self.drawOffset = drawOffset
+    init(snapshot: NumericTextSnapshot) {
+        textLayout = snapshot.textLayout
+        containerBounds = snapshot.containerBounds
+        drawingOffset = snapshot.drawingOffset
         super.init(frame: .zero)
         #if canImport(UIKit)
         backgroundColor = .clear
@@ -382,21 +421,34 @@ private final class NumericTextOverlayView: PlatformView {
         nil
     }
 
-    var alphaForPlatform: CGFloat {
+    var opacityForAnimation: Float {
         get {
-            #if canImport(UIKit)
-            alpha
-            #elseif canImport(AppKit)
-            alphaValue
-            #endif
+            animationLayer.opacity
         }
         set {
+            let clampedOpacity = min(max(newValue, 0), 1)
             #if canImport(UIKit)
-            alpha = newValue
+            alpha = CGFloat(clampedOpacity)
             #elseif canImport(AppKit)
-            alphaValue = newValue
+            alphaValue = CGFloat(clampedOpacity)
             #endif
+            animationLayer.opacity = clampedOpacity
         }
+    }
+
+    var animationLayer: CALayer {
+        #if canImport(UIKit)
+        layer
+        #elseif canImport(AppKit)
+        wantsLayer = true
+        if let layer {
+            return layer
+        }
+
+        let layer = CALayer()
+        self.layer = layer
+        return layer
+        #endif
     }
 
     #if canImport(AppKit) && !canImport(UIKit)
@@ -416,14 +468,27 @@ private final class NumericTextOverlayView: PlatformView {
     #endif
 
     private func drawText() {
-        NSAttributedString(
-            string: text,
-            attributes: [
-                .font: font,
-                .foregroundColor: textColor
-            ]
-        )
-        .draw(at: drawOffset)
+        #if canImport(UIKit)
+        guard let context = UIGraphicsGetCurrentContext() else {
+            return
+        }
+        #elseif canImport(AppKit)
+        guard let context = NSGraphicsContext.current?.cgContext else {
+            return
+        }
+        #endif
+
+        textLayout.draw(in: context, bounds: containerBounds, drawingOffset: drawingOffset)
+    }
+}
+
+private extension NSValue {
+    static func numericTextTransitionValue(point: CGPoint) -> NSValue {
+        #if canImport(UIKit)
+        NSValue(cgPoint: point)
+        #elseif canImport(AppKit)
+        NSValue(point: point)
+        #endif
     }
 }
 

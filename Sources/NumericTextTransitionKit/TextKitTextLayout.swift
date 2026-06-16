@@ -15,6 +15,8 @@ final class TextKitTextLayout {
 
     private var text = ""
     private var hiddenRanges: [NSRange] = []
+    private var font: PlatformFont = .numericTextTransitionDefault
+    private var color: PlatformColor = .numericTextTransitionDefaultText
     private var containerSize = CGSize.zero
 
     init() {
@@ -31,6 +33,8 @@ final class TextKitTextLayout {
     ) {
         self.text = text
         self.hiddenRanges = hiddenRanges
+        self.font = font
+        self.color = color
         textContentStorage.performEditingTransaction {
             textContentStorage.attributedString = Self.attributedString(
                 text: text,
@@ -56,7 +60,7 @@ final class TextKitTextLayout {
         textLayoutManager.invalidateLayout(for: textContentStorage.documentRange)
     }
 
-    func draw(in context: CGContext, bounds: CGRect) {
+    func draw(in context: CGContext, bounds: CGRect, drawingOffset: CGPoint = .zero) {
         updateContainerSize(bounds.size)
 
         let documentRange = textContentStorage.documentRange
@@ -65,24 +69,42 @@ final class TextKitTextLayout {
             from: documentRange.location,
             options: []
         ) { layoutFragment in
-            layoutFragment.draw(at: layoutFragment.layoutFragmentFrame.origin, in: context)
+            let origin = CGPoint(
+                x: layoutFragment.layoutFragmentFrame.origin.x + drawingOffset.x,
+                y: layoutFragment.layoutFragmentFrame.origin.y + drawingOffset.y
+            )
+            layoutFragment.draw(at: origin, in: context)
             return true
         }
     }
 
-    func snapshots(for changes: [NumericTextChange], viewBounds: CGRect) -> [NumericTextSnapshot] {
+    func snapshots(
+        for changes: [NumericTextChange],
+        viewBounds: CGRect,
+        drawingOffset: CGPoint = .zero
+    ) -> [NumericTextSnapshot] {
         updateContainerSize(viewBounds.size)
         textLayoutManager.ensureLayout(for: textContentStorage.documentRange)
 
         return changes.flatMap { change in
             frames(for: change.range).map { frame in
-                let overlayFrame = frame.numericTextTransitionExpanded()
+                let overlayFrame = frame
+                    .offsetBy(dx: drawingOffset.x, dy: drawingOffset.y)
+                    .numericTextTransitionExpanded()
+                let snapshotLayout = Self()
+                snapshotLayout.setText(
+                    text,
+                    hiddenRanges: Self.hiddenRanges(in: text, except: change.range),
+                    font: font,
+                    color: color
+                )
                 return NumericTextSnapshot(
-                    character: String(change.character),
+                    textLayout: snapshotLayout,
+                    containerBounds: CGRect(origin: .zero, size: viewBounds.size),
                     frame: overlayFrame,
-                    drawOffset: CGPoint(
-                        x: frame.minX - overlayFrame.minX,
-                        y: frame.minY - overlayFrame.minY
+                    drawingOffset: CGPoint(
+                        x: drawingOffset.x - overlayFrame.minX,
+                        y: drawingOffset.y - overlayFrame.minY
                     ),
                     kind: change.kind
                 )
@@ -162,12 +184,36 @@ final class TextKitTextLayout {
 
         return attributedString
     }
+
+    private static func hiddenRanges(in text: String, except visibleRange: NSRange) -> [NSRange] {
+        let textLength = (text as NSString).length
+        guard visibleRange.location != NSNotFound,
+              visibleRange.location >= 0,
+              visibleRange.length > 0,
+              NSMaxRange(visibleRange) <= textLength
+        else {
+            return [NSRange(location: 0, length: textLength)]
+        }
+
+        var hiddenRanges: [NSRange] = []
+        if visibleRange.location > 0 {
+            hiddenRanges.append(NSRange(location: 0, length: visibleRange.location))
+        }
+
+        let visibleUpperBound = NSMaxRange(visibleRange)
+        if visibleUpperBound < textLength {
+            hiddenRanges.append(NSRange(location: visibleUpperBound, length: textLength - visibleUpperBound))
+        }
+
+        return hiddenRanges
+    }
 }
 
 struct NumericTextSnapshot {
-    let character: String
+    let textLayout: TextKitTextLayout
+    let containerBounds: CGRect
     let frame: CGRect
-    let drawOffset: CGPoint
+    let drawingOffset: CGPoint
     let kind: NumericTextChange.Kind
 }
 #endif

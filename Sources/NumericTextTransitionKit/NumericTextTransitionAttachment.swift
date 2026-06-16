@@ -64,7 +64,7 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
         let font = attributes[.font] as? PlatformFont ?? .numericTextTransitionDefault
         let textColor = attributes[.foregroundColor] as? PlatformColor ?? .numericTextTransitionDefaultText
         updateRenderingAttributes(font: font, textColor: textColor)
-        let bounds = Self.bounds(text: text, font: font)
+        let bounds = Self.bounds(text: text, transition: transition, font: font)
         self.bounds = bounds
         return bounds
     }
@@ -146,14 +146,53 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
     }
 
     private func updateStoredBounds(font: PlatformFont) {
-        bounds = Self.bounds(text: text, font: font)
+        bounds = Self.bounds(text: text, transition: transition, font: font)
     }
 
-    private static func bounds(text: String, font: PlatformFont) -> CGRect {
-        CGRect(
-            origin: CGPoint(x: 0, y: font.descender),
-            size: measure(text: text, font: font)
+    fileprivate var transitionViewDrawingOffset: CGPoint {
+        CGPoint(
+            x: 0,
+            y: Self.verticalAnimationPadding(text: text, transition: transition, font: renderingFont)
         )
+    }
+
+    fileprivate static func bounds(text: String, transition: NumericTextTransition, font: PlatformFont) -> CGRect {
+        let measuredSize = measure(text: text, font: font)
+        let verticalAnimationPadding = verticalAnimationPadding(
+            textSize: measuredSize,
+            transition: transition
+        )
+
+        return CGRect(
+            origin: CGPoint(x: 0, y: font.descender - verticalAnimationPadding),
+            size: CGSize(
+                width: measuredSize.width,
+                height: measuredSize.height + verticalAnimationPadding * 2
+            )
+        )
+    }
+
+    private static func verticalAnimationPadding(
+        text: String,
+        transition: NumericTextTransition,
+        font: PlatformFont
+    ) -> CGFloat {
+        verticalAnimationPadding(
+            textSize: measure(text: text, font: font),
+            transition: transition
+        )
+    }
+
+    private static func verticalAnimationPadding(
+        textSize: CGSize,
+        transition: NumericTextTransition
+    ) -> CGFloat {
+        switch transition.resolved {
+        case .fade:
+            return 0
+        case .roll:
+            return textSize.height
+        }
     }
 
     #if canImport(UIKit)
@@ -214,6 +253,7 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
             font: attachment.renderingFont,
             textColor: attachment.renderingTextColor
         )
+        transitionView.setDrawingOffset(attachment.transitionViewDrawingOffset)
         transitionView.frame = CGRect(
             origin: .zero,
             size: attachment.bounds.size
@@ -239,13 +279,13 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
                     font: attachment.renderingFont,
                     textColor: attachment.renderingTextColor
                 )
+                transitionView.frame = CGRect(
+                    origin: transitionView.frame.origin,
+                    size: attachment.bounds.size
+                )
+                transitionView.setDrawingOffset(attachment.transitionViewDrawingOffset)
             }
             transitionView.text = text
-            let attachmentSize = (provider.textAttachment as? NumericTextTransitionAttachment)?.bounds.size
-            transitionView.frame = CGRect(
-                origin: transitionView.frame.origin,
-                size: attachmentSize ?? transitionView.intrinsicContentSize
-            )
             provider.invalidateAttachmentLayout()
         }
     }
@@ -268,6 +308,7 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
                 font: attachment.renderingFont,
                 textColor: attachment.renderingTextColor
             )
+            transitionView.setDrawingOffset(attachment.transitionViewDrawingOffset)
             transitionView.frame = CGRect(
                 origin: transitionView.frame.origin,
                 size: attachment.bounds.size
@@ -309,7 +350,15 @@ private final class NumericTextTransitionAttachmentCountingPreviewView: Platform
     )
     private var timer: Timer?
     private var count = 0
-    private let previewSize = CGSize(width: 360, height: 48)
+    fileprivate static var previewSize: CGSize {
+        let font = PlatformFont.monospacedDigitSystemFont(ofSize: 28, weight: .semibold)
+        let bounds = NumericTextTransitionAttachment.bounds(
+            text: "00s",
+            transition: .roll(),
+            font: font
+        )
+        return CGSize(width: 360, height: ceil(bounds.height))
+    }
     private var attributedText = NSAttributedString()
     private var attachmentRange = NSRange(location: NSNotFound, length: 0)
     private var attachmentViewProviders: [Int: NSTextAttachmentViewProvider] = [:]
@@ -576,7 +625,7 @@ private final class NumericTextTransitionAttachmentCountingPreviewView: Platform
 
     #if canImport(UIKit)
     override var intrinsicContentSize: CGSize {
-        previewSize
+        Self.previewSize
     }
 
     override func draw(_ rect: CGRect) {
@@ -593,7 +642,7 @@ private final class NumericTextTransitionAttachmentCountingPreviewView: Platform
     }
 
     override var intrinsicContentSize: NSSize {
-        previewSize
+        Self.previewSize
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -608,7 +657,12 @@ private final class NumericTextTransitionAttachmentCountingPreviewView: Platform
 }
 
 #Preview("Attachment Counting Up") {
-    NumericTextTransitionAttachmentCountingPreviewView(frame: CGRect(x: 0, y: 0, width: 360, height: 48))
+    NumericTextTransitionAttachmentCountingPreviewView(
+        frame: CGRect(
+            origin: .zero,
+            size: NumericTextTransitionAttachmentCountingPreviewView.previewSize
+        )
+    )
 }
 #endif
 #endif
