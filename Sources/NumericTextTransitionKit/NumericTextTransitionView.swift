@@ -86,6 +86,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         finishActiveAnimation()
 
         let oldText = currentText
+        let oldIntrinsicSize = textLayout.fittingSize(proposedWidth: 0, font: font, color: textColor)
         let changes = NumericTextDiff.changes(from: oldText, to: newText)
         let removals = changes.filter { $0.kind == .removal }
         let insertions = changes.filter { $0.kind == .insertion }
@@ -100,7 +101,8 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
             return
         }
 
-        let incomingSnapshots = textLayout.snapshots(for: insertions, viewBounds: effectiveBounds)
+        let incomingSnapshotBounds = boundsForIncomingSnapshots(oldIntrinsicSize: oldIntrinsicSize)
+        let incomingSnapshots = textLayout.snapshots(for: insertions, viewBounds: incomingSnapshotBounds)
         let snapshots = outgoingSnapshots + incomingSnapshots
 
         guard !snapshots.isEmpty else {
@@ -281,6 +283,31 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         }
 
         return CGRect(origin: .zero, size: CGSize(width: 10_000, height: 10_000))
+    }
+
+    private func boundsForIncomingSnapshots(oldIntrinsicSize: CGSize) -> CGRect {
+        let currentBounds = effectiveBounds
+        guard bounds.width > 0, bounds.height > 0 else {
+            return currentBounds
+        }
+
+        let pixelTolerance: CGFloat = 1
+        let isIntrinsicSized =
+            abs(currentBounds.width - oldIntrinsicSize.width) <= pixelTolerance &&
+            abs(currentBounds.height - oldIntrinsicSize.height) <= pixelTolerance
+
+        guard isIntrinsicSized else {
+            return currentBounds
+        }
+
+        let newIntrinsicSize = textLayout.fittingSize(proposedWidth: 0, font: font, color: textColor)
+        return CGRect(
+            origin: currentBounds.origin,
+            size: CGSize(
+                width: max(currentBounds.width, newIntrinsicSize.width),
+                height: max(currentBounds.height, newIntrinsicSize.height)
+            )
+        )
     }
 
     private func invalidateDisplayAndIntrinsicContentSize() {
