@@ -22,6 +22,21 @@ struct NumericTextTransitionKitTests {
         )
     }
 
+    #if canImport(UIKit) || canImport(AppKit)
+    @MainActor
+    @Test("roll view intrinsic size reserves vertical animation space")
+    func rollViewIntrinsicSizeReservesVerticalAnimationSpace() {
+        let fadeView = NumericTextTransitionView(text: "for: 12s", transition: .fade(duration: 0.2))
+        let rollView = NumericTextTransitionView(text: "for: 12s", transition: .roll())
+
+        let fadeSize = fadeView.intrinsicContentSize
+        let rollSize = rollView.intrinsicContentSize
+
+        #expect(rollSize.width == fadeSize.width)
+        #expect(rollSize.height >= fadeSize.height * 2.5)
+    }
+    #endif
+
     @Test("returns no changes when text is unchanged")
     func returnsNoChangesWhenTextIsUnchanged() {
         expectChanges(from: "running for: 10s", to: "running for: 10s", [])

@@ -15,7 +15,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         set { setText(newValue, animated: hasAppliedInitialText) }
     }
 
-    public var transition: NumericTextTransition
+    public var transition: NumericTextTransition {
+        didSet {
+            invalidateDisplayAndIntrinsicContentSize()
+        }
+    }
 
     private let textLayout = TextKitTextLayout()
     private var currentText = ""
@@ -24,7 +28,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
     private var animationGeneration = 0
     private var font: PlatformFont = .numericTextTransitionDefault
     private var textColor: PlatformColor = .numericTextTransitionDefaultText
-    private var drawingOffset = CGPoint.zero
+    private var explicitDrawingOffset: CGPoint?
 
     public convenience init(
         text: String = "",
@@ -72,11 +76,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
     }
 
     func setDrawingOffset(_ drawingOffset: CGPoint) {
-        guard self.drawingOffset != drawingOffset else {
+        guard explicitDrawingOffset != drawingOffset else {
             return
         }
 
-        self.drawingOffset = drawingOffset
+        explicitDrawingOffset = drawingOffset
         invalidateDisplayAndIntrinsicContentSize()
     }
 
@@ -97,14 +101,15 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         finishActiveAnimation()
 
         let oldText = currentText
-        let oldIntrinsicSize = textLayout.fittingSize(proposedWidth: 0, font: font, color: textColor)
+        let oldIntrinsicSize = fittingSize(proposedWidth: 0)
         let changes = NumericTextDiff.changes(from: oldText, to: newText)
         let removals = changes.filter { $0.kind == .removal }
         let insertions = changes.filter { $0.kind == .insertion }
+        let outgoingDrawingOffset = effectiveDrawingOffset
         let outgoingSnapshots = textLayout.snapshots(
             for: removals,
             viewBounds: effectiveBounds,
-            drawingOffset: drawingOffset
+            drawingOffset: outgoingDrawingOffset
         )
 
         currentText = newText
@@ -117,10 +122,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         }
 
         let incomingSnapshotBounds = boundsForIncomingSnapshots(oldIntrinsicSize: oldIntrinsicSize)
+        let incomingDrawingOffset = effectiveDrawingOffset
         let incomingSnapshots = textLayout.snapshots(
             for: insertions,
             viewBounds: incomingSnapshotBounds,
-            drawingOffset: drawingOffset
+            drawingOffset: incomingDrawingOffset
         )
         let snapshots = outgoingSnapshots + incomingSnapshots
 
@@ -332,7 +338,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
             return currentBounds
         }
 
-        let newIntrinsicSize = textLayout.fittingSize(proposedWidth: 0, font: font, color: textColor)
+        let newIntrinsicSize = fittingSize(proposedWidth: 0)
         return CGRect(
             origin: currentBounds.origin,
             size: CGSize(
@@ -340,6 +346,50 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
                 height: max(currentBounds.height, newIntrinsicSize.height)
             )
         )
+    }
+
+    private var effectiveDrawingOffset: CGPoint {
+        if let explicitDrawingOffset {
+            return explicitDrawingOffset
+        }
+
+        return CGPoint(
+            x: 0,
+            y: verticalAnimationPadding(for: measuredTextSize(proposedWidth: currentLayoutWidth))
+        )
+    }
+
+    private var currentLayoutWidth: CGFloat {
+        bounds.width > 0 ? bounds.width : 0
+    }
+
+    private func fittingSize(proposedWidth: CGFloat) -> CGSize {
+        sizeIncludingAnimationPadding(measuredTextSize(proposedWidth: proposedWidth))
+    }
+
+    private func measuredTextSize(proposedWidth: CGFloat) -> CGSize {
+        textLayout.fittingSize(proposedWidth: proposedWidth, font: font, color: textColor)
+    }
+
+    private func sizeIncludingAnimationPadding(_ textSize: CGSize) -> CGSize {
+        let verticalAnimationPadding = verticalAnimationPadding(for: textSize)
+        return CGSize(
+            width: textSize.width,
+            height: textSize.height + verticalAnimationPadding * 2
+        )
+    }
+
+    private func verticalAnimationPadding(for textSize: CGSize) -> CGFloat {
+        if let explicitDrawingOffset {
+            return max(explicitDrawingOffset.y, 0)
+        }
+
+        switch transition.resolved {
+        case .fade:
+            return 0
+        case .roll:
+            return textSize.height
+        }
     }
 
     private func invalidateDisplayAndIntrinsicContentSize() {
@@ -357,7 +407,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
             return
         }
 
-        textLayout.draw(in: context, bounds: bounds, drawingOffset: drawingOffset)
+        textLayout.draw(in: context, bounds: bounds, drawingOffset: effectiveDrawingOffset)
     }
 
     public override func layoutSubviews() {
@@ -367,11 +417,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
     }
 
     public override var intrinsicContentSize: CGSize {
-        textLayout.fittingSize(proposedWidth: 0, font: font, color: textColor)
+        fittingSize(proposedWidth: 0)
     }
 
     public override func sizeThatFits(_ size: CGSize) -> CGSize {
-        textLayout.fittingSize(proposedWidth: size.width, font: font, color: textColor)
+        fittingSize(proposedWidth: size.width)
     }
     #elseif canImport(AppKit)
     public override func draw(_ dirtyRect: CGRect) {
@@ -379,7 +429,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
             return
         }
 
-        textLayout.draw(in: context, bounds: bounds, drawingOffset: drawingOffset)
+        textLayout.draw(in: context, bounds: bounds, drawingOffset: effectiveDrawingOffset)
     }
 
     public override func layout() {
@@ -389,11 +439,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
     }
 
     public override var intrinsicContentSize: NSSize {
-        textLayout.fittingSize(proposedWidth: 0, font: font, color: textColor)
+        fittingSize(proposedWidth: 0)
     }
 
     public func sizeThatFits(_ size: CGSize) -> CGSize {
-        textLayout.fittingSize(proposedWidth: size.width, font: font, color: textColor)
+        fittingSize(proposedWidth: size.width)
     }
     #endif
 }
@@ -502,6 +552,29 @@ private final class NumericTextTransitionCountingPreviewView: PlatformView {
     )
     private var timer: Timer?
     private var count = 0
+    fileprivate static var previewSize: CGSize {
+        let textView = NumericTextTransitionView(
+            text: "for: 00s",
+            transition: .roll()
+        )
+        #if canImport(UIKit)
+        textView.setRenderingAttributes(
+            font: .monospacedSystemFont(ofSize: 32, weight: .semibold),
+            textColor: .label
+        )
+        #elseif canImport(AppKit)
+        textView.setRenderingAttributes(
+            font: .monospacedSystemFont(ofSize: 32, weight: .semibold),
+            textColor: .labelColor
+        )
+        #endif
+
+        let intrinsicSize = textView.intrinsicContentSize
+        return CGSize(
+            width: max(180, ceil(intrinsicSize.width)),
+            height: ceil(intrinsicSize.height)
+        )
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -547,13 +620,13 @@ private final class NumericTextTransitionCountingPreviewView: PlatformView {
     }
 
     private func advanceCount() {
-        count += 1
+        count += 1000
         textView.text = "for: \(count)s"
     }
 
     #if canImport(UIKit)
     override var intrinsicContentSize: CGSize {
-        CGSize(width: 180, height: 48)
+        Self.previewSize
     }
 
     override func layoutSubviews() {
@@ -566,7 +639,7 @@ private final class NumericTextTransitionCountingPreviewView: PlatformView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 180, height: 48)
+        Self.previewSize
     }
 
     override func layout() {
@@ -577,7 +650,12 @@ private final class NumericTextTransitionCountingPreviewView: PlatformView {
 }
 
 #Preview("Counting Up") {
-    NumericTextTransitionCountingPreviewView(frame: CGRect(x: 0, y: 0, width: 180, height: 48))
+    NumericTextTransitionCountingPreviewView(
+        frame: CGRect(
+            origin: .zero,
+            size: NumericTextTransitionCountingPreviewView.previewSize
+        )
+    )
 }
 #endif
 #endif
