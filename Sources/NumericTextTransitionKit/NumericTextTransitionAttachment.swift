@@ -1,0 +1,174 @@
+#if canImport(UIKit) || canImport(AppKit)
+import Foundation
+
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+public final class NumericTextTransitionAttachment: NSTextAttachment {
+    public var text: String {
+        didSet {
+            updateProviders()
+        }
+    }
+
+    public var transition: NumericTextTransition {
+        didSet {
+            updateProviders()
+        }
+    }
+
+    public var attributedString: NSAttributedString {
+        NSAttributedString(attachment: self)
+    }
+
+    private var providers: [WeakAttachmentViewProvider] = []
+
+    public init(
+        text: String = "",
+        transition: NumericTextTransition = .automatic
+    ) {
+        self.text = text
+        self.transition = transition
+        super.init(data: nil, ofType: nil)
+        allowsTextAttachmentView = true
+    }
+
+    public required init?(coder: NSCoder) {
+        text = ""
+        transition = .automatic
+        super.init(coder: coder)
+        allowsTextAttachmentView = true
+    }
+
+    public override func attachmentBounds(
+        for attributes: [NSAttributedString.Key: Any],
+        location: any NSTextLocation,
+        textContainer: NSTextContainer?,
+        proposedLineFragment: CGRect,
+        position: CGPoint
+    ) -> CGRect {
+        let font = attributes[.font] as? PlatformFont ?? .numericTextTransitionDefault
+        let size = Self.measure(text: text, font: font)
+        return CGRect(origin: .zero, size: size)
+    }
+
+    public override func viewProvider(
+        for parentView: NumericTextTransitionPlatformView?,
+        location: any NSTextLocation,
+        textContainer: NSTextContainer?
+    ) -> NSTextAttachmentViewProvider? {
+        let provider = NumericTextTransitionAttachmentViewProvider(
+            textAttachment: self,
+            parentView: parentView,
+            textLayoutManager: textContainer?.textLayoutManager,
+            location: location
+        )
+        register(provider)
+        return provider
+    }
+
+    fileprivate func register(_ provider: NumericTextTransitionAttachmentViewProvider) {
+        providers.removeAll { $0.value == nil }
+        providers.append(WeakAttachmentViewProvider(provider))
+    }
+
+    private func updateProviders() {
+        providers.removeAll { $0.value == nil }
+
+        for provider in providers {
+            provider.value?.update(text: text, transition: transition)
+        }
+    }
+
+    private static func measure(text: String, font: PlatformFont) -> CGSize {
+        let attributedString = NSAttributedString(string: text, attributes: [.font: font])
+        let size = attributedString.boundingRect(
+            with: CGSize(width: 10_000, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        ).integral.size
+
+        return CGSize(width: max(size.width, 1), height: max(size.height, 1))
+    }
+}
+
+private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmentViewProvider, @unchecked Sendable {
+    override init(
+        textAttachment: NSTextAttachment,
+        parentView: NumericTextTransitionPlatformView?,
+        textLayoutManager: NSTextLayoutManager?,
+        location: any NSTextLocation
+    ) {
+        super.init(
+            textAttachment: textAttachment,
+            parentView: parentView,
+            textLayoutManager: textLayoutManager,
+            location: location
+        )
+        tracksTextAttachmentViewBounds = true
+    }
+
+    override func loadView() {
+        // NSTextAttachmentViewProvider callbacks are nonisolated even though view creation is main-actor UI work.
+        let pointer = UInt(bitPattern: unsafe Unmanaged.passUnretained(self).toOpaque())
+        MainActor.assumeIsolated {
+            let provider = unsafe Unmanaged<NumericTextTransitionAttachmentViewProvider>
+                .fromOpaque(UnsafeRawPointer(bitPattern: pointer)!)
+                .takeUnretainedValue()
+            provider.loadViewOnMainActor()
+        }
+    }
+
+    @MainActor
+    private func loadViewOnMainActor() {
+        guard let attachment = textAttachment as? NumericTextTransitionAttachment else {
+            view = PlatformView(frame: .zero)
+            return
+        }
+
+        let transitionView = NumericTextTransitionView(
+            text: attachment.text,
+            transition: attachment.transition
+        )
+        transitionView.frame = CGRect(
+            origin: .zero,
+            size: attachment.attachmentBounds(
+                for: [:],
+                location: location,
+                textContainer: nil,
+                proposedLineFragment: .zero,
+                position: .zero
+            ).size
+        )
+        view = transitionView
+    }
+
+    func update(text: String, transition: NumericTextTransition) {
+        // Keep provider mutation synchronous with TextKit while confining view access to the main actor.
+        let pointer = UInt(bitPattern: unsafe Unmanaged.passUnretained(self).toOpaque())
+        MainActor.assumeIsolated {
+            let provider = unsafe Unmanaged<NumericTextTransitionAttachmentViewProvider>
+                .fromOpaque(UnsafeRawPointer(bitPattern: pointer)!)
+                .takeUnretainedValue()
+
+            guard let transitionView = provider.view as? NumericTextTransitionView else {
+                return
+            }
+
+            transitionView.transition = transition
+            transitionView.text = text
+        }
+    }
+}
+
+private final class WeakAttachmentViewProvider {
+    weak var value: NumericTextTransitionAttachmentViewProvider?
+
+    init(_ value: NumericTextTransitionAttachmentViewProvider) {
+        self.value = value
+    }
+}
+#endif

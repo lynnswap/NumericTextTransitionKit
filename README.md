@@ -2,7 +2,7 @@
 
 NumericTextTransitionKit is a Swift package for numeric text transitions in
 UIKit and AppKit. It accepts full text values and animates only the numeric
-ranges that change.
+characters that change.
 
 ## Requirements
 
@@ -30,7 +30,8 @@ durationView.text = "for: 10s"
 durationView.text = "for: 11s"
 ```
 
-Only the changed numeric ranges transition. Non-numeric text updates normally.
+Only the changed numeric characters transition. Non-numeric text updates
+normally.
 
 ### Attributed Text
 

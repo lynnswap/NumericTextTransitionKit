@@ -1,0 +1,382 @@
+#if canImport(UIKit) || canImport(AppKit)
+import Foundation
+
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+@MainActor
+public final class NumericTextTransitionView: NumericTextTransitionPlatformView {
+    public var text: String {
+        get { currentText }
+        set { setText(newValue, animated: hasAppliedInitialText) }
+    }
+
+    public var transition: NumericTextTransition
+
+    private let textLayout = TextKitTextLayout()
+    private var currentText = ""
+    private var hasAppliedInitialText = false
+    private var overlayViews: [NumericTextOverlayView] = []
+    private var animationGeneration = 0
+
+    public convenience init(
+        text: String = "",
+        transition: NumericTextTransition = .automatic
+    ) {
+        self.init(frame: .zero)
+        self.transition = transition
+        setText(text, animated: false)
+    }
+
+    public override init(frame: CGRect) {
+        transition = .automatic
+        super.init(frame: frame)
+        commonInit()
+    }
+
+    public required init?(coder: NSCoder) {
+        transition = .automatic
+        super.init(coder: coder)
+        commonInit()
+        setText("", animated: false)
+    }
+
+    #if canImport(AppKit) && !canImport(UIKit)
+    public override var isFlipped: Bool {
+        true
+    }
+    #endif
+
+    private func commonInit() {
+        #if canImport(UIKit)
+        backgroundColor = .clear
+        isOpaque = false
+        #elseif canImport(AppKit)
+        wantsLayer = true
+        #endif
+        textLayout.setText(currentText)
+    }
+
+    private func setText(_ newText: String, animated: Bool) {
+        if !hasAppliedInitialText {
+            hasAppliedInitialText = true
+            currentText = newText
+            textLayout.setText(newText)
+            invalidateDisplayAndIntrinsicContentSize()
+            return
+        }
+
+        guard currentText != newText else {
+            return
+        }
+
+        animationGeneration += 1
+        finishActiveAnimation()
+
+        let oldText = currentText
+        let changes = NumericTextDiff.changes(from: oldText, to: newText)
+        let removals = changes.filter { $0.kind == .removal }
+        let insertions = changes.filter { $0.kind == .insertion }
+        let outgoingSnapshots = textLayout.snapshots(for: removals, viewBounds: effectiveBounds)
+
+        currentText = newText
+        let hiddenRanges = animated ? insertions.map(\.range) : []
+        textLayout.setText(newText, hiddenRanges: hiddenRanges)
+        invalidateDisplayAndIntrinsicContentSize()
+
+        guard animated else {
+            return
+        }
+
+        let incomingSnapshots = textLayout.snapshots(for: insertions, viewBounds: effectiveBounds)
+        let snapshots = outgoingSnapshots + incomingSnapshots
+
+        guard !snapshots.isEmpty else {
+            textLayout.setText(newText)
+            invalidateDisplayAndIntrinsicContentSize()
+            return
+        }
+
+        animate(snapshots, generation: animationGeneration)
+    }
+
+    private func animate(_ snapshots: [NumericTextSnapshot], generation: Int) {
+        removeOverlayViews()
+
+        let resolvedTransition = transition.resolved
+        let overlays = snapshots.map { snapshot in
+            let overlayView = NumericTextOverlayView(text: snapshot.character)
+            overlayView.frame = startingFrame(
+                for: snapshot,
+                originalFrame: snapshot.frame,
+                transition: resolvedTransition
+            )
+            overlayView.alphaForPlatform = snapshot.kind == .insertion ? 0 : 1
+            addSubview(overlayView)
+            return overlayView
+        }
+        overlayViews = overlays
+
+        #if canImport(UIKit)
+        let animations = {
+            for (snapshot, overlayView) in zip(snapshots, overlays) {
+                overlayView.alphaForPlatform = snapshot.kind == .insertion ? 1 : 0
+                overlayView.frame = self.endingFrame(
+                    for: snapshot,
+                    originalFrame: overlayView.frame,
+                    targetFrame: snapshot.frame,
+                    transition: resolvedTransition
+                )
+            }
+        }
+
+        UIView.animate(
+            withDuration: max(resolvedTransition.duration, 0),
+            delay: 0,
+            options: [.beginFromCurrentState, .curveEaseInOut],
+            animations: animations,
+            completion: { [weak self] _ in
+                self?.finishAnimationIfCurrent(generation: generation)
+            }
+        )
+        #elseif canImport(AppKit)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = max(resolvedTransition.duration, 0)
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+            for (snapshot, overlayView) in zip(snapshots, overlays) {
+                overlayView.animator().alphaValue = snapshot.kind == .insertion ? 1 : 0
+                overlayView.animator().frame = self.endingFrame(
+                    for: snapshot,
+                    originalFrame: overlayView.frame,
+                    targetFrame: snapshot.frame,
+                    transition: resolvedTransition
+                )
+            }
+        } completionHandler: {
+            Task { @MainActor [weak self] in
+                self?.finishAnimationIfCurrent(generation: generation)
+            }
+        }
+        #endif
+    }
+
+    private func finishAnimationIfCurrent(generation: Int) {
+        guard generation == animationGeneration else {
+            return
+        }
+
+        finishActiveAnimation()
+    }
+
+    private func startingFrame(
+        for snapshot: NumericTextSnapshot,
+        originalFrame: CGRect,
+        transition: ResolvedNumericTextTransition
+    ) -> CGRect {
+        switch transition {
+        case .fade:
+            return originalFrame
+        case .slide(_, let edge):
+            guard snapshot.kind == .insertion else {
+                return originalFrame
+            }
+
+            return offsetFrame(
+                originalFrame,
+                edge: edge,
+                multiplier: -1
+            )
+        }
+    }
+
+    private func endingFrame(
+        for snapshot: NumericTextSnapshot,
+        originalFrame: CGRect,
+        targetFrame: CGRect,
+        transition: ResolvedNumericTextTransition
+    ) -> CGRect {
+        switch transition {
+        case .fade:
+            return targetFrame
+        case .slide(_, let edge):
+            guard snapshot.kind == .removal else {
+                return targetFrame
+            }
+
+            return offsetFrame(originalFrame, edge: edge, multiplier: 1)
+        }
+    }
+
+    private func offsetFrame(
+        _ frame: CGRect,
+        edge: NumericTextTransition.Edge,
+        multiplier: CGFloat
+    ) -> CGRect {
+        let distance: CGFloat = switch edge {
+        case .top, .bottom:
+            max(frame.height, 1)
+        case .leading, .trailing:
+            max(frame.width, 1)
+        }
+
+        var offsetFrame = frame
+
+        switch edge {
+        case .top:
+            offsetFrame.origin.y -= distance * multiplier
+        case .bottom:
+            offsetFrame.origin.y += distance * multiplier
+        case .leading:
+            offsetFrame.origin.x -= distance * multiplier
+        case .trailing:
+            offsetFrame.origin.x += distance * multiplier
+        }
+
+        return offsetFrame
+    }
+
+    private func finishActiveAnimation() {
+        removeOverlayViews()
+        textLayout.setText(currentText)
+        invalidateDisplayAndIntrinsicContentSize()
+    }
+
+    private func removeOverlayViews() {
+        for overlayView in overlayViews {
+            overlayView.removeFromSuperview()
+        }
+        overlayViews.removeAll()
+    }
+
+    private var effectiveBounds: CGRect {
+        if bounds.width > 0, bounds.height > 0 {
+            return bounds
+        }
+
+        return CGRect(origin: .zero, size: CGSize(width: 10_000, height: 10_000))
+    }
+
+    private func invalidateDisplayAndIntrinsicContentSize() {
+        invalidateIntrinsicContentSize()
+        #if canImport(UIKit)
+        setNeedsDisplay()
+        #elseif canImport(AppKit)
+        needsDisplay = true
+        #endif
+    }
+
+    #if canImport(UIKit)
+    public override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else {
+            return
+        }
+
+        textLayout.draw(in: context, bounds: bounds)
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        textLayout.updateContainerSize(bounds.size)
+        setNeedsDisplay()
+    }
+
+    public override var intrinsicContentSize: CGSize {
+        textLayout.fittingSize(proposedWidth: bounds.width)
+    }
+
+    public override func sizeThatFits(_ size: CGSize) -> CGSize {
+        textLayout.fittingSize(proposedWidth: size.width)
+    }
+    #elseif canImport(AppKit)
+    public override func draw(_ dirtyRect: CGRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else {
+            return
+        }
+
+        textLayout.draw(in: context, bounds: bounds)
+    }
+
+    public override func layout() {
+        super.layout()
+        textLayout.updateContainerSize(bounds.size)
+        needsDisplay = true
+    }
+
+    public override var intrinsicContentSize: NSSize {
+        textLayout.fittingSize(proposedWidth: bounds.width)
+    }
+
+    public func sizeThatFits(_ size: CGSize) -> CGSize {
+        textLayout.fittingSize(proposedWidth: size.width)
+    }
+    #endif
+}
+
+@MainActor
+private final class NumericTextOverlayView: PlatformView {
+    private let text: String
+
+    init(text: String) {
+        self.text = text
+        super.init(frame: .zero)
+        #if canImport(UIKit)
+        backgroundColor = .clear
+        isOpaque = false
+        #elseif canImport(AppKit)
+        wantsLayer = true
+        #endif
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    var alphaForPlatform: CGFloat {
+        get {
+            #if canImport(UIKit)
+            alpha
+            #elseif canImport(AppKit)
+            alphaValue
+            #endif
+        }
+        set {
+            #if canImport(UIKit)
+            alpha = newValue
+            #elseif canImport(AppKit)
+            alphaValue = newValue
+            #endif
+        }
+    }
+
+    #if canImport(AppKit) && !canImport(UIKit)
+    override var isFlipped: Bool {
+        true
+    }
+    #endif
+
+    #if canImport(UIKit)
+    override func draw(_ rect: CGRect) {
+        drawText()
+    }
+    #elseif canImport(AppKit)
+    override func draw(_ dirtyRect: CGRect) {
+        drawText()
+    }
+    #endif
+
+    private func drawText() {
+        NSAttributedString(
+            string: text,
+            attributes: [
+                .font: PlatformFont.numericTextTransitionDefault,
+                .foregroundColor: PlatformColor.numericTextTransitionDefaultText
+            ]
+        )
+        .draw(at: .zero)
+    }
+}
+#endif
