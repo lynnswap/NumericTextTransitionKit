@@ -35,6 +35,18 @@ struct NumericTextTransitionKitTests {
         #expect(rollSize.width == fadeSize.width)
         #expect(rollSize.height >= fadeSize.height * 2.5)
     }
+
+    @MainActor
+    @Test("roll view fitting size remains single line when proposed width is narrow")
+    func rollViewFittingSizeRemainsSingleLineWhenProposedWidthIsNarrow() {
+        let rollView = NumericTextTransitionView(text: "for: 1200s", transition: .roll())
+
+        let intrinsicSize = rollView.intrinsicContentSize
+        let narrowSize = rollView.sizeThatFits(CGSize(width: 60, height: 1_000))
+
+        #expect(narrowSize.width == intrinsicSize.width)
+        #expect(narrowSize.height == intrinsicSize.height)
+    }
     #endif
 
     @Test("returns no changes when text is unchanged")

@@ -21,6 +21,8 @@ final class TextKitTextLayout {
 
     init() {
         textContainer.lineFragmentPadding = 0
+        textContainer.maximumNumberOfLines = 1
+        textContainer.lineBreakMode = .byClipping
         textContentStorage.addTextLayoutManager(textLayoutManager)
         textLayoutManager.textContainer = textContainer
     }
@@ -113,11 +115,10 @@ final class TextKitTextLayout {
     }
 
     func fittingSize(
-        proposedWidth: CGFloat,
+        proposedWidth _: CGFloat,
         font: PlatformFont = .numericTextTransitionDefault,
         color: PlatformColor = .numericTextTransitionDefaultText
     ) -> CGSize {
-        let measuringWidth = proposedWidth > 0 ? proposedWidth : 10_000
         let attributedString = Self.attributedString(
             text: text,
             hiddenRanges: hiddenRanges,
@@ -125,7 +126,7 @@ final class TextKitTextLayout {
             color: color
         )
         let size = attributedString.boundingRect(
-            with: CGSize(width: measuringWidth, height: CGFloat.greatestFiniteMagnitude),
+            with: CGSize(width: 10_000, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         ).integral.size
@@ -170,11 +171,15 @@ final class TextKitTextLayout {
         font: PlatformFont,
         color: PlatformColor
     ) -> NSAttributedString {
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineBreakMode = .byClipping
+
         let attributedString = NSMutableAttributedString(
             string: text,
             attributes: [
                 .font: font,
-                .foregroundColor: color
+                .foregroundColor: color,
+                .paragraphStyle: paragraphStyle
             ]
         )
 

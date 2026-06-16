@@ -554,7 +554,7 @@ private final class NumericTextTransitionCountingPreviewView: PlatformView {
     private var count = 0
     fileprivate static var previewSize: CGSize {
         let textView = NumericTextTransitionView(
-            text: "for: 00s",
+            text: "for: 0000s",
             transition: .roll()
         )
         #if canImport(UIKit)
@@ -620,7 +620,7 @@ private final class NumericTextTransitionCountingPreviewView: PlatformView {
     }
 
     private func advanceCount() {
-        count += 1000
+        count += 1
         textView.text = "for: \(count)s"
     }
 
