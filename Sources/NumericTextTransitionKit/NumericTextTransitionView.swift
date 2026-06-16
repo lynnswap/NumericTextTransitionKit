@@ -21,6 +21,8 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
     private var hasAppliedInitialText = false
     private var overlayViews: [NumericTextOverlayView] = []
     private var animationGeneration = 0
+    private var font: PlatformFont = .numericTextTransitionDefault
+    private var textColor: PlatformColor = .numericTextTransitionDefaultText
 
     public convenience init(
         text: String = "",
@@ -57,14 +59,21 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         #elseif canImport(AppKit)
         wantsLayer = true
         #endif
-        textLayout.setText(currentText)
+        updateLayoutText(currentText)
+    }
+
+    func setRenderingAttributes(font: PlatformFont, textColor: PlatformColor) {
+        self.font = font
+        self.textColor = textColor
+        updateLayoutText(currentText)
+        invalidateDisplayAndIntrinsicContentSize()
     }
 
     private func setText(_ newText: String, animated: Bool) {
         if !hasAppliedInitialText {
             hasAppliedInitialText = true
             currentText = newText
-            textLayout.setText(newText)
+            updateLayoutText(newText)
             invalidateDisplayAndIntrinsicContentSize()
             return
         }
@@ -84,7 +93,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
 
         currentText = newText
         let hiddenRanges = animated ? insertions.map(\.range) : []
-        textLayout.setText(newText, hiddenRanges: hiddenRanges)
+        updateLayoutText(newText, hiddenRanges: hiddenRanges)
         invalidateDisplayAndIntrinsicContentSize()
 
         guard animated else {
@@ -95,7 +104,7 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         let snapshots = outgoingSnapshots + incomingSnapshots
 
         guard !snapshots.isEmpty else {
-            textLayout.setText(newText)
+            updateLayoutText(newText)
             invalidateDisplayAndIntrinsicContentSize()
             return
         }
@@ -108,7 +117,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
 
         let resolvedTransition = transition.resolved
         let overlays = snapshots.map { snapshot in
-            let overlayView = NumericTextOverlayView(text: snapshot.character)
+            let overlayView = NumericTextOverlayView(
+                text: snapshot.character,
+                font: font,
+                textColor: textColor
+            )
             overlayView.frame = startingFrame(
                 for: snapshot,
                 originalFrame: snapshot.frame,
@@ -241,8 +254,17 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
 
     private func finishActiveAnimation() {
         removeOverlayViews()
-        textLayout.setText(currentText)
+        updateLayoutText(currentText)
         invalidateDisplayAndIntrinsicContentSize()
+    }
+
+    private func updateLayoutText(_ text: String, hiddenRanges: [NSRange] = []) {
+        textLayout.setText(
+            text,
+            hiddenRanges: hiddenRanges,
+            font: font,
+            color: textColor
+        )
     }
 
     private func removeOverlayViews() {
@@ -285,11 +307,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
     }
 
     public override var intrinsicContentSize: CGSize {
-        textLayout.fittingSize(proposedWidth: bounds.width)
+        textLayout.fittingSize(proposedWidth: 0, font: font, color: textColor)
     }
 
     public override func sizeThatFits(_ size: CGSize) -> CGSize {
-        textLayout.fittingSize(proposedWidth: size.width)
+        textLayout.fittingSize(proposedWidth: size.width, font: font, color: textColor)
     }
     #elseif canImport(AppKit)
     public override func draw(_ dirtyRect: CGRect) {
@@ -307,11 +329,11 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
     }
 
     public override var intrinsicContentSize: NSSize {
-        textLayout.fittingSize(proposedWidth: bounds.width)
+        textLayout.fittingSize(proposedWidth: 0, font: font, color: textColor)
     }
 
     public func sizeThatFits(_ size: CGSize) -> CGSize {
-        textLayout.fittingSize(proposedWidth: size.width)
+        textLayout.fittingSize(proposedWidth: size.width, font: font, color: textColor)
     }
     #endif
 }
@@ -319,9 +341,13 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
 @MainActor
 private final class NumericTextOverlayView: PlatformView {
     private let text: String
+    private let font: PlatformFont
+    private let textColor: PlatformColor
 
-    init(text: String) {
+    init(text: String, font: PlatformFont, textColor: PlatformColor) {
         self.text = text
+        self.font = font
+        self.textColor = textColor
         super.init(frame: .zero)
         #if canImport(UIKit)
         backgroundColor = .clear
@@ -372,8 +398,8 @@ private final class NumericTextOverlayView: PlatformView {
         NSAttributedString(
             string: text,
             attributes: [
-                .font: PlatformFont.numericTextTransitionDefault,
-                .foregroundColor: PlatformColor.numericTextTransitionDefaultText
+                .font: font,
+                .foregroundColor: textColor
             ]
         )
         .draw(at: .zero)

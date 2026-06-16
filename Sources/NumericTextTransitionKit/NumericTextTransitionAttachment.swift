@@ -25,6 +25,8 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
     }
 
     private var providers: [WeakAttachmentViewProvider] = []
+    fileprivate var renderingFont: PlatformFont = .numericTextTransitionDefault
+    fileprivate var renderingTextColor: PlatformColor = .numericTextTransitionDefaultText
 
     public init(
         text: String = "",
@@ -51,6 +53,9 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
         position: CGPoint
     ) -> CGRect {
         let font = attributes[.font] as? PlatformFont ?? .numericTextTransitionDefault
+        let textColor = attributes[.foregroundColor] as? PlatformColor ?? .numericTextTransitionDefaultText
+        renderingFont = font
+        renderingTextColor = textColor
         let size = Self.measure(text: text, font: font)
         return CGRect(origin: .zero, size: size)
     }
@@ -133,10 +138,17 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
             text: attachment.text,
             transition: attachment.transition
         )
+        transitionView.setRenderingAttributes(
+            font: attachment.renderingFont,
+            textColor: attachment.renderingTextColor
+        )
         transitionView.frame = CGRect(
             origin: .zero,
             size: attachment.attachmentBounds(
-                for: [:],
+                for: [
+                    .font: attachment.renderingFont,
+                    .foregroundColor: attachment.renderingTextColor
+                ],
                 location: location,
                 textContainer: nil,
                 proposedLineFragment: .zero,
@@ -159,6 +171,12 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
             }
 
             transitionView.transition = transition
+            if let attachment = provider.textAttachment as? NumericTextTransitionAttachment {
+                transitionView.setRenderingAttributes(
+                    font: attachment.renderingFont,
+                    textColor: attachment.renderingTextColor
+                )
+            }
             transitionView.text = text
             transitionView.frame = CGRect(
                 origin: transitionView.frame.origin,
