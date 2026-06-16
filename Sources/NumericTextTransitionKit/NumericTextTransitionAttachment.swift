@@ -54,10 +54,9 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
     ) -> CGRect {
         let font = attributes[.font] as? PlatformFont ?? .numericTextTransitionDefault
         let textColor = attributes[.foregroundColor] as? PlatformColor ?? .numericTextTransitionDefaultText
-        renderingFont = font
-        renderingTextColor = textColor
+        updateRenderingAttributes(font: font, textColor: textColor)
         let size = Self.measure(text: text, font: font)
-        return CGRect(origin: .zero, size: size)
+        return CGRect(origin: CGPoint(x: 0, y: font.descender), size: size)
     }
 
     public override func viewProvider(
@@ -85,6 +84,22 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
 
         for provider in providers {
             provider.value?.update(text: text, transition: transition)
+        }
+    }
+
+    private func updateRenderingAttributes(font: PlatformFont, textColor: PlatformColor) {
+        let attributesChanged = !font.isEqual(renderingFont) || !textColor.isEqual(renderingTextColor)
+
+        renderingFont = font
+        renderingTextColor = textColor
+
+        guard attributesChanged else {
+            return
+        }
+
+        providers.removeAll { $0.value == nil }
+        for provider in providers {
+            provider.value?.updateRenderingAttributes()
         }
     }
 
@@ -183,6 +198,31 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
                 size: transitionView.intrinsicContentSize
             )
             provider.invalidateAttachmentLayout()
+        }
+    }
+
+    func updateRenderingAttributes() {
+        // Keep provider mutation synchronous with TextKit while confining view access to the main actor.
+        let pointer = UInt(bitPattern: unsafe Unmanaged.passUnretained(self).toOpaque())
+        MainActor.assumeIsolated {
+            let provider = unsafe Unmanaged<NumericTextTransitionAttachmentViewProvider>
+                .fromOpaque(UnsafeRawPointer(bitPattern: pointer)!)
+                .takeUnretainedValue()
+
+            guard let transitionView = provider.view as? NumericTextTransitionView,
+                  let attachment = provider.textAttachment as? NumericTextTransitionAttachment
+            else {
+                return
+            }
+
+            transitionView.setRenderingAttributes(
+                font: attachment.renderingFont,
+                textColor: attachment.renderingTextColor
+            )
+            transitionView.frame = CGRect(
+                origin: transitionView.frame.origin,
+                size: transitionView.intrinsicContentSize
+            )
         }
     }
 
