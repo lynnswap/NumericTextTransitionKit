@@ -4,69 +4,213 @@ import Testing
 
 @Suite("Numeric text diff")
 struct NumericTextTransitionKitTests {
+    @Test("returns no changes when text is unchanged")
+    func returnsNoChangesWhenTextIsUnchanged() {
+        expectChanges(from: "running for: 10s", to: "running for: 10s", [])
+    }
+
+    @Test("ignores text with no numeric characters")
+    func ignoresTextWithNoNumericCharacters() {
+        expectChanges(from: "queued", to: "running", [])
+    }
+
     @Test("detects a changed digit inside mixed text")
     func detectsChangedDigitInsideMixedText() {
-        let changes = NumericTextDiff.changes(from: "token 10s", to: "token 11s")
-
-        #expect(changes == [
-            NumericTextChange(kind: .removal, characterOffset: 7, range: NSRange(location: 7, length: 1), character: "0"),
-            NumericTextChange(kind: .insertion, characterOffset: 7, range: NSRange(location: 7, length: 1), character: "1")
-        ])
+        expectChanges(
+            from: "token 10s",
+            to: "token 11s",
+            [
+                change(.removal, offset: 7, location: 7, character: "0"),
+                change(.insertion, offset: 7, location: 7, character: "1")
+            ]
+        )
     }
 
-    @Test("detects multiple digit changes")
-    func detectsMultipleDigitChanges() {
-        let changes = NumericTextDiff.changes(
+    @Test("detects multiple digit changes across numeric runs")
+    func detectsMultipleDigitChangesAcrossNumericRuns() {
+        expectChanges(
             from: "Build #42 finished in 10s",
-            to: "Build #43 finished in 11s"
+            to: "Build #43 finished in 11s",
+            [
+                change(.removal, offset: 8, location: 8, character: "2"),
+                change(.insertion, offset: 8, location: 8, character: "3"),
+                change(.removal, offset: 23, location: 23, character: "0"),
+                change(.insertion, offset: 23, location: 23, character: "1")
+            ]
+        )
+    }
+
+    @Test("ignores nonnumeric edits adjacent to numeric runs")
+    func ignoresNonnumericEditsAdjacentToNumericRuns() {
+        expectChanges(from: "label 10s", to: "label 10ms", [])
+        expectChanges(from: "label 10s", to: "value 10s", [])
+    }
+
+    @Test("ignores separator edits that preserve numeric characters")
+    func ignoresSeparatorEditsThatPreserveNumericCharacters() {
+        expectChanges(from: "v12", to: "v1 2", [])
+        expectChanges(from: "v1 2", to: "v12", [])
+        expectChanges(from: "1,000", to: "1000", [])
+    }
+
+    @Test("detects numeric insertions")
+    func detectsNumericInsertions() {
+        expectChanges(
+            from: "9",
+            to: "10",
+            [
+                change(.removal, offset: 0, location: 0, character: "9"),
+                change(.insertion, offset: 0, location: 0, character: "1"),
+                change(.insertion, offset: 1, location: 1, character: "0")
+            ]
         )
 
-        #expect(changes.count == 4)
-        #expect(changes.contains { $0.kind == .removal && $0.character == "2" })
-        #expect(changes.contains { $0.kind == .insertion && $0.character == "3" })
-        #expect(changes.contains { $0.kind == .removal && $0.character == "0" })
-        #expect(changes.contains { $0.kind == .insertion && $0.character == "1" })
+        expectChanges(
+            from: "build",
+            to: "build 1",
+            [
+                change(.insertion, offset: 6, location: 6, character: "1")
+            ]
+        )
     }
 
-    @Test("ignores nonnumeric edits")
-    func ignoresNonnumericEdits() {
-        let changes = NumericTextDiff.changes(from: "label 10s", to: "label 10ms")
+    @Test("detects numeric removals")
+    func detectsNumericRemovals() {
+        expectChanges(
+            from: "100",
+            to: "99",
+            [
+                change(.removal, offset: 0, location: 0, character: "1"),
+                change(.insertion, offset: 0, location: 0, character: "9"),
+                change(.removal, offset: 1, location: 1, character: "0"),
+                change(.insertion, offset: 1, location: 1, character: "9"),
+                change(.removal, offset: 2, location: 2, character: "0")
+            ]
+        )
 
-        #expect(changes.isEmpty)
-    }
-
-    @Test("detects numeric insertions and removals")
-    func detectsNumericInsertionsAndRemovals() {
-        let insertionChanges = NumericTextDiff.changes(from: "9", to: "10")
-        let removalChanges = NumericTextDiff.changes(from: "100", to: "99")
-
-        #expect(insertionChanges.contains { $0.kind == .insertion && $0.character == "1" })
-        #expect(insertionChanges.contains { $0.kind == .insertion && $0.character == "0" })
-        #expect(insertionChanges.contains { $0.kind == .removal && $0.character == "9" })
-
-        #expect(removalChanges.contains { $0.kind == .removal && $0.character == "1" })
-        #expect(removalChanges.contains { $0.kind == .removal && $0.character == "0" })
-        #expect(removalChanges.contains { $0.kind == .insertion && $0.character == "9" })
+        expectChanges(
+            from: "build 1",
+            to: "build",
+            [
+                change(.removal, offset: 6, location: 6, character: "1")
+            ]
+        )
     }
 
     @Test("diffs repeated digits by position within numeric runs")
     func diffsRepeatedDigitsByPositionWithinNumericRuns() {
-        let changes = NumericTextDiff.changes(from: "109", to: "110")
+        expectChanges(
+            from: "109",
+            to: "110",
+            [
+                change(.removal, offset: 1, location: 1, character: "0"),
+                change(.insertion, offset: 1, location: 1, character: "1"),
+                change(.removal, offset: 2, location: 2, character: "9"),
+                change(.insertion, offset: 2, location: 2, character: "0")
+            ]
+        )
+    }
 
-        #expect(changes == [
-            NumericTextChange(kind: .removal, characterOffset: 1, range: NSRange(location: 1, length: 1), character: "0"),
-            NumericTextChange(kind: .insertion, characterOffset: 1, range: NSRange(location: 1, length: 1), character: "1"),
-            NumericTextChange(kind: .removal, characterOffset: 2, range: NSRange(location: 2, length: 1), character: "9"),
-            NumericTextChange(kind: .insertion, characterOffset: 2, range: NSRange(location: 2, length: 1), character: "0")
-        ])
+    @Test("handles sign decimal and grouping separators as nonnumeric characters")
+    func handlesSignDecimalAndGroupingSeparatorsAsNonnumericCharacters() {
+        expectChanges(
+            from: "-1.09",
+            to: "-2.10",
+            [
+                change(.removal, offset: 1, location: 1, character: "1"),
+                change(.insertion, offset: 1, location: 1, character: "2"),
+                change(.removal, offset: 3, location: 3, character: "0"),
+                change(.insertion, offset: 3, location: 3, character: "1"),
+                change(.removal, offset: 4, location: 4, character: "9"),
+                change(.insertion, offset: 4, location: 4, character: "0")
+            ]
+        )
+
+        expectChanges(
+            from: "1,000",
+            to: "2,000",
+            [
+                change(.removal, offset: 0, location: 0, character: "1"),
+                change(.insertion, offset: 0, location: 0, character: "2")
+            ]
+        )
     }
 
     @Test("supports Japanese text and fullwidth digits")
     func supportsJapaneseTextAndFullwidthDigits() {
-        let japaneseChanges = NumericTextDiff.changes(from: "残り10秒", to: "残り11秒")
-        let fullwidthChanges = NumericTextDiff.changes(from: "残り１０秒", to: "残り１１秒")
+        expectChanges(
+            from: "残り10秒",
+            to: "残り11秒",
+            [
+                change(.removal, offset: 3, location: 3, character: "0"),
+                change(.insertion, offset: 3, location: 3, character: "1")
+            ]
+        )
 
-        #expect(japaneseChanges.map(\.character) == ["0", "1"])
-        #expect(fullwidthChanges.map(\.character) == ["０", "１"])
+        expectChanges(
+            from: "残り１０秒",
+            to: "残り１１秒",
+            [
+                change(.removal, offset: 3, location: 3, character: "０"),
+                change(.insertion, offset: 3, location: 3, character: "１")
+            ]
+        )
     }
+
+    @Test("supports Arabic-Indic and superscript whole number characters")
+    func supportsArabicIndicAndSuperscriptWholeNumberCharacters() {
+        expectChanges(
+            from: "٣ files",
+            to: "٤ files",
+            [
+                change(.removal, offset: 0, location: 0, character: "٣"),
+                change(.insertion, offset: 0, location: 0, character: "٤")
+            ]
+        )
+
+        expectChanges(
+            from: "x²",
+            to: "x³",
+            [
+                change(.removal, offset: 1, location: 1, character: "²"),
+                change(.insertion, offset: 1, location: 1, character: "³")
+            ]
+        )
+    }
+
+    @Test("uses UTF-16 ranges after non-BMP characters")
+    func usesUTF16RangesAfterNonBMPCharacters() {
+        expectChanges(
+            from: "🚀 9",
+            to: "🚀 10",
+            [
+                change(.removal, offset: 2, location: 3, character: "9"),
+                change(.insertion, offset: 2, location: 3, character: "1"),
+                change(.insertion, offset: 3, location: 4, character: "0")
+            ]
+        )
+    }
+}
+
+private func expectChanges(
+    from oldText: String,
+    to newText: String,
+    _ expectedChanges: [NumericTextChange]
+) {
+    #expect(NumericTextDiff.changes(from: oldText, to: newText) == expectedChanges)
+}
+
+private func change(
+    _ kind: NumericTextChange.Kind,
+    offset: Int,
+    location: Int,
+    length: Int = 1,
+    character: Character
+) -> NumericTextChange {
+    NumericTextChange(
+        kind: kind,
+        characterOffset: offset,
+        range: NSRange(location: location, length: length),
+        character: character
+    )
 }

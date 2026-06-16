@@ -10,6 +10,7 @@ import AppKit
 public final class NumericTextTransitionAttachment: NSTextAttachment {
     public var text: String {
         didSet {
+            updateStoredBounds(font: renderingFont)
             updateProviders()
         }
     }
@@ -24,6 +25,10 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
         NSAttributedString(attachment: self)
     }
 
+    public override var usesTextAttachmentView: Bool {
+        true
+    }
+
     private var providers: [WeakAttachmentViewProvider] = []
     fileprivate var renderingFont: PlatformFont = .numericTextTransitionDefault
     fileprivate var renderingTextColor: PlatformColor = .numericTextTransitionDefaultText
@@ -36,6 +41,8 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
         self.transition = transition
         super.init(data: nil, ofType: nil)
         allowsTextAttachmentView = true
+        lineLayoutPadding = 0
+        updateStoredBounds(font: renderingFont)
     }
 
     public required init?(coder: NSCoder) {
@@ -43,6 +50,8 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
         transition = .automatic
         super.init(coder: coder)
         allowsTextAttachmentView = true
+        lineLayoutPadding = 0
+        updateStoredBounds(font: renderingFont)
     }
 
     public override func attachmentBounds(
@@ -55,8 +64,9 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
         let font = attributes[.font] as? PlatformFont ?? .numericTextTransitionDefault
         let textColor = attributes[.foregroundColor] as? PlatformColor ?? .numericTextTransitionDefaultText
         updateRenderingAttributes(font: font, textColor: textColor)
-        let size = Self.measure(text: text, font: font)
-        return CGRect(origin: CGPoint(x: 0, y: font.descender), size: size)
+        let bounds = Self.bounds(text: text, font: font)
+        self.bounds = bounds
+        return bounds
     }
 
     public override func viewProvider(
@@ -73,6 +83,26 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
         register(provider)
         return provider
     }
+
+    #if canImport(UIKit)
+    public override func image(
+        for bounds: CGRect,
+        attributes: [NSAttributedString.Key: Any] = [:],
+        location: any NSTextLocation,
+        textContainer: NSTextContainer?
+    ) -> UIImage? {
+        Self.transparentImage
+    }
+    #elseif canImport(AppKit)
+    public override func image(
+        for bounds: CGRect,
+        attributes: [NSAttributedString.Key: Any] = [:],
+        location: any NSTextLocation,
+        textContainer: NSTextContainer?
+    ) -> NSImage? {
+        Self.transparentImage
+    }
+    #endif
 
     fileprivate func register(_ provider: NumericTextTransitionAttachmentViewProvider) {
         providers.removeAll { $0.value == nil }
@@ -92,6 +122,7 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
 
         renderingFont = font
         renderingTextColor = textColor
+        updateStoredBounds(font: font)
 
         guard attributesChanged else {
             return
@@ -113,6 +144,32 @@ public final class NumericTextTransitionAttachment: NSTextAttachment {
 
         return CGSize(width: max(size.width, 1), height: max(size.height, 1))
     }
+
+    private func updateStoredBounds(font: PlatformFont) {
+        bounds = Self.bounds(text: text, font: font)
+    }
+
+    private static func bounds(text: String, font: PlatformFont) -> CGRect {
+        CGRect(
+            origin: CGPoint(x: 0, y: font.descender),
+            size: measure(text: text, font: font)
+        )
+    }
+
+    #if canImport(UIKit)
+    private static let transparentImage: UIImage = {
+        UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
+    }()
+    #elseif canImport(AppKit)
+    private static let transparentImage: NSImage = {
+        let image = NSImage(size: NSSize(width: 1, height: 1))
+        image.lockFocus()
+        NSColor.clear.setFill()
+        NSRect(x: 0, y: 0, width: 1, height: 1).fill()
+        image.unlockFocus()
+        return image
+    }()
+    #endif
 }
 
 private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmentViewProvider, @unchecked Sendable {
@@ -159,16 +216,7 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
         )
         transitionView.frame = CGRect(
             origin: .zero,
-            size: attachment.attachmentBounds(
-                for: [
-                    .font: attachment.renderingFont,
-                    .foregroundColor: attachment.renderingTextColor
-                ],
-                location: location,
-                textContainer: nil,
-                proposedLineFragment: .zero,
-                position: .zero
-            ).size
+            size: attachment.bounds.size
         )
         view = transitionView
     }
@@ -193,9 +241,10 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
                 )
             }
             transitionView.text = text
+            let attachmentSize = (provider.textAttachment as? NumericTextTransitionAttachment)?.bounds.size
             transitionView.frame = CGRect(
                 origin: transitionView.frame.origin,
-                size: transitionView.intrinsicContentSize
+                size: attachmentSize ?? transitionView.intrinsicContentSize
             )
             provider.invalidateAttachmentLayout()
         }
@@ -221,7 +270,7 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
             )
             transitionView.frame = CGRect(
                 origin: transitionView.frame.origin,
-                size: transitionView.intrinsicContentSize
+                size: attachment.bounds.size
             )
         }
     }
@@ -246,4 +295,320 @@ private final class WeakAttachmentViewProvider {
         self.value = value
     }
 }
+
+#if DEBUG
+import SwiftUI
+@MainActor
+private final class NumericTextTransitionAttachmentCountingPreviewView: PlatformView {
+    private let textContentStorage = NSTextContentStorage()
+    private let textLayoutManager = NSTextLayoutManager()
+    private let textContainer = NSTextContainer(size: .zero)
+    private let attachment = NumericTextTransitionAttachment(
+        text: "0s",
+        transition: .slide(duration: 0.2, edge: .top)
+    )
+    private var timer: Timer?
+    private var count = 0
+    private let previewSize = CGSize(width: 360, height: 48)
+    private var attributedText = NSAttributedString()
+    private var attachmentRange = NSRange(location: NSNotFound, length: 0)
+    private var attachmentViewProviders: [Int: NSTextAttachmentViewProvider] = [:]
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        commonInit()
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    isolated deinit {
+        timer?.invalidate()
+    }
+
+    private func commonInit() {
+        textContainer.lineFragmentPadding = 0
+        textContentStorage.addTextLayoutManager(textLayoutManager)
+        textLayoutManager.textContainer = textContainer
+
+        #if canImport(UIKit)
+        backgroundColor = .clear
+        isOpaque = false
+        applyPreviewText(
+            font: .monospacedDigitSystemFont(ofSize: 28, weight: .semibold),
+            textColor: .label
+        )
+        #elseif canImport(AppKit)
+        wantsLayer = true
+        applyPreviewText(
+            font: .monospacedDigitSystemFont(ofSize: 28, weight: .semibold),
+            textColor: .labelColor
+        )
+        #endif
+
+        startCounting()
+    }
+
+    private func attributedPreviewText(font: PlatformFont, textColor: PlatformColor) -> NSAttributedString {
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .center
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: textColor,
+            .paragraphStyle: paragraphStyle
+        ]
+        let attributedString = NSMutableAttributedString(string: "running for: ", attributes: attributes)
+        attachmentRange = NSRange(location: attributedString.length, length: 1)
+        attributedString.append(attachment.attributedString)
+        attributedString.addAttributes(attributes, range: NSRange(location: 0, length: attributedString.length))
+        return attributedString
+    }
+
+    private func applyPreviewText(font: PlatformFont, textColor: PlatformColor) {
+        attributedText = attributedPreviewText(font: font, textColor: textColor)
+        textContentStorage.performEditingTransaction {
+            textContentStorage.attributedString = attributedText
+        }
+        invalidateTextLayout()
+    }
+
+    private func startCounting() {
+        timer?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.advanceCount()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func advanceCount() {
+        count += 1
+        attachment.text = "\(count)s"
+        invalidateTextLayout()
+    }
+
+    private func invalidateTextLayout() {
+        textLayoutManager.invalidateLayout(for: textContentStorage.documentRange)
+        invalidateLayoutAndDisplay()
+    }
+
+    private func updateContainerSize() {
+        let normalizedSize = CGSize(
+            width: max(bounds.width, 1),
+            height: max(bounds.height, 1)
+        )
+        guard textContainer.size != normalizedSize else {
+            return
+        }
+        textContainer.size = normalizedSize
+        textLayoutManager.invalidateLayout(for: textContentStorage.documentRange)
+    }
+
+    private func layoutFragments() -> [NSTextLayoutFragment] {
+        updateContainerSize()
+
+        let documentRange = textContentStorage.documentRange
+        textLayoutManager.ensureLayout(for: documentRange)
+
+        var fragments: [NSTextLayoutFragment] = []
+        textLayoutManager.enumerateTextLayoutFragments(
+            from: documentRange.location,
+            options: []
+        ) { layoutFragment in
+            fragments.append(layoutFragment)
+            return true
+        }
+        return fragments
+    }
+
+    private func contentOffset(for fragments: [NSTextLayoutFragment]) -> CGPoint {
+        let contentRect = fragments.reduce(CGRect.null) { partialResult, fragment in
+            partialResult.union(fragment.layoutFragmentFrame)
+        }
+        guard contentRect.isNull == false else {
+            return .zero
+        }
+
+        return CGPoint(
+            x: 0,
+            y: floor(max(0, (bounds.height - contentRect.height) / 2) - contentRect.minY)
+        )
+    }
+
+    private func drawTextLayout() {
+        let fragments = layoutFragments()
+        let offset = contentOffset(for: fragments)
+
+        #if canImport(UIKit)
+        guard let context = UIGraphicsGetCurrentContext() else {
+            return
+        }
+        #elseif canImport(AppKit)
+        guard let context = NSGraphicsContext.current?.cgContext else {
+            return
+        }
+        #endif
+
+        for fragment in fragments {
+            let origin = CGPoint(
+                x: fragment.layoutFragmentFrame.minX + offset.x,
+                y: fragment.layoutFragmentFrame.minY + offset.y
+            )
+            fragment.draw(at: origin, in: context)
+        }
+    }
+
+    private func syncAttachmentViews() {
+        let fragments = layoutFragments()
+        let offset = contentOffset(for: fragments)
+        var visibleProviderKeys = Set<Int>()
+
+        for fragment in fragments {
+            for provider in attachmentViewProviders(in: fragment) {
+                let providerKey = textContentStorage.offset(
+                    from: textContentStorage.documentRange.location,
+                    to: provider.location
+                )
+                visibleProviderKeys.insert(providerKey)
+
+                guard let attachmentView = provider.view else {
+                    continue
+                }
+
+                let attachmentFrame = fragment.frameForTextAttachment(at: provider.location)
+                guard attachmentFrame.isEmpty == false else {
+                    continue
+                }
+
+                let targetFrame = CGRect(
+                    x: fragment.layoutFragmentFrame.minX + offset.x + attachmentFrame.minX,
+                    y: fragment.layoutFragmentFrame.minY + offset.y + attachmentFrame.minY,
+                    width: attachmentFrame.width,
+                    height: attachmentFrame.height
+                ).integral
+
+                if !subviews.contains(where: { $0 === attachmentView }) {
+                    attachmentView.frame = targetFrame
+                    addSubview(attachmentView)
+                } else if attachmentView.frame != targetFrame {
+                    attachmentView.frame = targetFrame
+                }
+            }
+        }
+
+        let staleProviderKeys = attachmentViewProviders.keys.filter { !visibleProviderKeys.contains($0) }
+        for providerKey in staleProviderKeys {
+            attachmentViewProviders[providerKey]?.view?.removeFromSuperview()
+            attachmentViewProviders.removeValue(forKey: providerKey)
+        }
+    }
+
+    private func attachmentViewProviders(in fragment: NSTextLayoutFragment) -> [NSTextAttachmentViewProvider] {
+        if !fragment.textAttachmentViewProviders.isEmpty {
+            return fragment.textAttachmentViewProviders
+        }
+
+        let fragmentRange = nsRange(for: fragment.rangeInElement)
+        guard fragmentRange.length > 0 else {
+            return []
+        }
+
+        guard NSIntersectionRange(fragmentRange, attachmentRange).length > 0,
+              let location = textLocation(forUTF16Offset: attachmentRange.location)
+        else {
+            return []
+        }
+
+        if let provider = attachmentViewProviders[attachmentRange.location],
+           provider.textAttachment === attachment {
+            return [provider]
+        }
+
+        guard let provider = attachment.viewProvider(
+            for: self,
+            location: location,
+            textContainer: textContainer
+        ) else {
+            return []
+        }
+
+        attachmentViewProviders[attachmentRange.location] = provider
+        return [provider]
+    }
+
+    private func textLocation(forUTF16Offset offset: Int) -> (any NSTextLocation)? {
+        textContentStorage.location(
+            textContentStorage.documentRange.location,
+            offsetBy: min(max(offset, 0), attributedText.length)
+        )
+    }
+
+    private func nsRange(for textRange: NSTextRange) -> NSRange {
+        let location = textContentStorage.offset(
+            from: textContentStorage.documentRange.location,
+            to: textRange.location
+        )
+        let length = textContentStorage.offset(
+            from: textRange.location,
+            to: textRange.endLocation
+        )
+        return clampedRange(NSRange(location: location, length: length))
+    }
+
+    private func clampedRange(_ range: NSRange) -> NSRange {
+        let location = min(max(range.location, 0), attributedText.length)
+        let upperBound = min(max(NSMaxRange(range), location), attributedText.length)
+        return NSRange(location: location, length: upperBound - location)
+    }
+
+    private func invalidateLayoutAndDisplay() {
+        #if canImport(UIKit)
+        setNeedsLayout()
+        setNeedsDisplay()
+        #elseif canImport(AppKit)
+        needsLayout = true
+        needsDisplay = true
+        #endif
+    }
+
+    #if canImport(UIKit)
+    override var intrinsicContentSize: CGSize {
+        previewSize
+    }
+
+    override func draw(_ rect: CGRect) {
+        drawTextLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        syncAttachmentViews()
+    }
+    #elseif canImport(AppKit)
+    override var isFlipped: Bool {
+        true
+    }
+
+    override var intrinsicContentSize: NSSize {
+        previewSize
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawTextLayout()
+    }
+
+    override func layout() {
+        super.layout()
+        syncAttachmentViews()
+    }
+    #endif
+}
+
+#Preview("Attachment Counting Up") {
+    NumericTextTransitionAttachmentCountingPreviewView(frame: CGRect(x: 0, y: 0, width: 360, height: 48))
+}
+#endif
 #endif

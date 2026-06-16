@@ -46,7 +46,11 @@ let attachment = NumericTextTransitionAttachment(
     transition: .fade(duration: 0.2)
 )
 
-textStorage.append(attachment.attributedString)
+if let textContentStorage = textLayoutManager.textContentManager as? NSTextContentStorage {
+    textContentStorage.performEditingTransaction {
+        textContentStorage.attributedString = attachment.attributedString
+    }
+}
 attachment.text = "Build #43 finished in 11s"
 ```
 
