@@ -49,6 +49,18 @@ struct NumericTextTransitionKitTests {
         #expect(removalChanges.contains { $0.kind == .insertion && $0.character == "9" })
     }
 
+    @Test("diffs repeated digits by position within numeric runs")
+    func diffsRepeatedDigitsByPositionWithinNumericRuns() {
+        let changes = NumericTextDiff.changes(from: "109", to: "110")
+
+        #expect(changes == [
+            NumericTextChange(kind: .removal, characterOffset: 1, range: NSRange(location: 1, length: 1), character: "0"),
+            NumericTextChange(kind: .insertion, characterOffset: 1, range: NSRange(location: 1, length: 1), character: "1"),
+            NumericTextChange(kind: .removal, characterOffset: 2, range: NSRange(location: 2, length: 1), character: "9"),
+            NumericTextChange(kind: .insertion, characterOffset: 2, range: NSRange(location: 2, length: 1), character: "0")
+        ])
+    }
+
     @Test("supports Japanese text and fullwidth digits")
     func supportsJapaneseTextAndFullwidthDigits() {
         let japaneseChanges = NumericTextDiff.changes(from: "残り10秒", to: "残り11秒")

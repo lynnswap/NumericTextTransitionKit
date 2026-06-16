@@ -160,7 +160,24 @@ private final class NumericTextTransitionAttachmentViewProvider: NSTextAttachmen
 
             transitionView.transition = transition
             transitionView.text = text
+            transitionView.frame = CGRect(
+                origin: transitionView.frame.origin,
+                size: transitionView.intrinsicContentSize
+            )
+            provider.invalidateAttachmentLayout()
         }
+    }
+
+    private func invalidateAttachmentLayout() {
+        guard let textLayoutManager,
+              let textContentManager = textLayoutManager.textContentManager,
+              let endLocation = textContentManager.location(location, offsetBy: 1),
+              let textRange = NSTextRange(location: location, end: endLocation)
+        else {
+            return
+        }
+
+        textLayoutManager.invalidateLayout(for: textRange)
     }
 }
 

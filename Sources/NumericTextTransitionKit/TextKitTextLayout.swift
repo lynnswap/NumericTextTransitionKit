@@ -127,7 +127,10 @@ final class TextKitTextLayout {
             type: .standard,
             options: []
         ) { _, frame, _, _ in
-            frames.append(frame)
+            let normalizedFrame = frame.numericTextTransitionPixelAligned
+            if !frames.contains(normalizedFrame) {
+                frames.append(normalizedFrame)
+            }
             return true
         }
 
