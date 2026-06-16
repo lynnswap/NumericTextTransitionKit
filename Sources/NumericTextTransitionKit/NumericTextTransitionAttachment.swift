@@ -305,7 +305,7 @@ private final class NumericTextTransitionAttachmentCountingPreviewView: Platform
     private let textContainer = NSTextContainer(size: .zero)
     private let attachment = NumericTextTransitionAttachment(
         text: "0s",
-        transition: .slide(duration: 0.2, edge: .top)
+        transition: .roll()
     )
     private var timer: Timer?
     private var count = 0

@@ -3,37 +3,35 @@ import Foundation
 public enum NumericTextTransition: Equatable, Sendable {
     case automatic
     case fade(duration: TimeInterval)
-    case slide(duration: TimeInterval, edge: Edge)
-
-    public enum Edge: Equatable, Sendable {
-        case top
-        case bottom
-        case leading
-        case trailing
-    }
+    case roll(duration: TimeInterval = 0.2, countsDown: Bool = false)
 }
 
 extension NumericTextTransition {
     var resolved: ResolvedNumericTextTransition {
         switch self {
         case .automatic:
-            .slide(duration: 0.25, edge: .top)
+            .roll(duration: 0.2, direction: .countsUp)
         case .fade(let duration):
             .fade(duration: duration)
-        case .slide(let duration, let edge):
-            .slide(duration: duration, edge: edge)
+        case .roll(let duration, let countsDown):
+            .roll(duration: duration, direction: countsDown ? .countsDown : .countsUp)
         }
     }
 }
 
 enum ResolvedNumericTextTransition: Equatable {
     case fade(duration: TimeInterval)
-    case slide(duration: TimeInterval, edge: NumericTextTransition.Edge)
+    case roll(duration: TimeInterval, direction: NumericTextRollDirection)
 
     var duration: TimeInterval {
         switch self {
-        case .fade(let duration), .slide(let duration, _):
+        case .fade(let duration), .roll(let duration, _):
             duration
         }
     }
+}
+
+enum NumericTextRollDirection: Equatable {
+    case countsUp
+    case countsDown
 }

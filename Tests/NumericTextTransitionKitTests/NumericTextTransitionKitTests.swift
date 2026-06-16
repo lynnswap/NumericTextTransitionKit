@@ -4,6 +4,24 @@ import Testing
 
 @Suite("Numeric text diff")
 struct NumericTextTransitionKitTests {
+    @Test("resolves automatic as a count-up roll")
+    func resolvesAutomaticAsCountUpRoll() {
+        #expect(NumericTextTransition.automatic.resolved == .roll(duration: 0.2, direction: .countsUp))
+    }
+
+    @Test("defaults roll to count up")
+    func defaultsRollToCountUp() {
+        #expect(NumericTextTransition.roll().resolved == .roll(duration: 0.2, direction: .countsUp))
+    }
+
+    @Test("resolves count down roll")
+    func resolvesCountDownRoll() {
+        #expect(
+            NumericTextTransition.roll(duration: 0.35, countsDown: true).resolved ==
+                .roll(duration: 0.35, direction: .countsDown)
+        )
+    }
+
     @Test("returns no changes when text is unchanged")
     func returnsNoChangesWhenTextIsUnchanged() {
         expectChanges(from: "running for: 10s", to: "running for: 10s", [])

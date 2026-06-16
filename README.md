@@ -24,7 +24,7 @@ between updates.
 import NumericTextTransitionKit
 
 let durationView = NumericTextTransitionView()
-durationView.transition = .slide(duration: 0.28, edge: .top)
+durationView.transition = .roll()
 
 durationView.text = "for: 10s"
 durationView.text = "for: 11s"

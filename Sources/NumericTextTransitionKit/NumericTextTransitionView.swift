@@ -196,14 +196,14 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         switch transition {
         case .fade:
             return originalFrame
-        case .slide(_, let edge):
+        case .roll(_, let direction):
             guard snapshot.kind == .insertion else {
                 return originalFrame
             }
 
             return offsetFrame(
                 originalFrame,
-                edge: edge,
+                direction: direction,
                 multiplier: -1
             )
         }
@@ -218,38 +218,29 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
         switch transition {
         case .fade:
             return targetFrame
-        case .slide(_, let edge):
+        case .roll(_, let direction):
             guard snapshot.kind == .removal else {
                 return targetFrame
             }
 
-            return offsetFrame(originalFrame, edge: edge, multiplier: 1)
+            return offsetFrame(originalFrame, direction: direction, multiplier: 1)
         }
     }
 
     private func offsetFrame(
         _ frame: CGRect,
-        edge: NumericTextTransition.Edge,
+        direction: NumericTextRollDirection,
         multiplier: CGFloat
     ) -> CGRect {
-        let distance: CGFloat = switch edge {
-        case .top, .bottom:
-            max(frame.height, 1)
-        case .leading, .trailing:
-            max(frame.width, 1)
-        }
+        let distance = max(frame.height, 1)
 
         var offsetFrame = frame
 
-        switch edge {
-        case .top:
+        switch direction {
+        case .countsUp:
             offsetFrame.origin.y -= distance * multiplier
-        case .bottom:
+        case .countsDown:
             offsetFrame.origin.y += distance * multiplier
-        case .leading:
-            offsetFrame.origin.x -= distance * multiplier
-        case .trailing:
-            offsetFrame.origin.x += distance * multiplier
         }
 
         return offsetFrame
@@ -442,7 +433,7 @@ import SwiftUI
 private final class NumericTextTransitionCountingPreviewView: PlatformView {
     private let textView = NumericTextTransitionView(
         text: "for: 0s",
-        transition: .slide(duration: 0.2, edge: .top)
+        transition: .roll()
     )
     private var timer: Timer?
     private var count = 0
