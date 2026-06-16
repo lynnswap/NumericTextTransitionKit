@@ -435,4 +435,93 @@ private final class NumericTextOverlayView: PlatformView {
         .draw(at: drawOffset)
     }
 }
+
+#if DEBUG
+import SwiftUI
+@MainActor
+private final class NumericTextTransitionCountingPreviewView: PlatformView {
+    private let textView = NumericTextTransitionView(
+        text: "for: 0s",
+        transition: .slide(duration: 0.2, edge: .top)
+    )
+    private var timer: Timer?
+    private var count = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        commonInit()
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    isolated deinit {
+        timer?.invalidate()
+    }
+
+    private func commonInit() {
+        #if canImport(UIKit)
+        backgroundColor = .clear
+        textView.setRenderingAttributes(
+            font: .monospacedSystemFont(ofSize: 32, weight: .semibold),
+            textColor: .label
+        )
+        #elseif canImport(AppKit)
+        wantsLayer = true
+        textView.setRenderingAttributes(
+            font: .monospacedSystemFont(ofSize: 32, weight: .semibold),
+            textColor: .labelColor
+        )
+        #endif
+
+        addSubview(textView)
+        startCounting()
+    }
+
+    private func startCounting() {
+        timer?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.advanceCount()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func advanceCount() {
+        count += 1
+        textView.text = "for: \(count)s"
+    }
+
+    #if canImport(UIKit)
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: 180, height: 48)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        textView.frame = bounds
+    }
+    #elseif canImport(AppKit)
+    override var isFlipped: Bool {
+        true
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: 180, height: 48)
+    }
+
+    override func layout() {
+        super.layout()
+        textView.frame = bounds
+    }
+    #endif
+}
+
+#Preview("Counting Up") {
+    NumericTextTransitionCountingPreviewView(frame: CGRect(x: 0, y: 0, width: 180, height: 48))
+}
+#endif
 #endif
