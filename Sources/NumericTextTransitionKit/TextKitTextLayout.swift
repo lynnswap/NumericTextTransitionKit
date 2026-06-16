@@ -76,9 +76,14 @@ final class TextKitTextLayout {
 
         return changes.flatMap { change in
             frames(for: change.range).map { frame in
-                NumericTextSnapshot(
+                let overlayFrame = frame.numericTextTransitionExpanded()
+                return NumericTextSnapshot(
                     character: String(change.character),
-                    frame: frame.numericTextTransitionExpanded(),
+                    frame: overlayFrame,
+                    drawOffset: CGPoint(
+                        x: frame.minX - overlayFrame.minX,
+                        y: frame.minY - overlayFrame.minY
+                    ),
                     kind: change.kind
                 )
             }
@@ -162,6 +167,7 @@ final class TextKitTextLayout {
 struct NumericTextSnapshot {
     let character: String
     let frame: CGRect
+    let drawOffset: CGPoint
     let kind: NumericTextChange.Kind
 }
 #endif

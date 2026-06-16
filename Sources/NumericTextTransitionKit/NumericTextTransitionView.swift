@@ -120,7 +120,8 @@ public final class NumericTextTransitionView: NumericTextTransitionPlatformView 
             let overlayView = NumericTextOverlayView(
                 text: snapshot.character,
                 font: font,
-                textColor: textColor
+                textColor: textColor,
+                drawOffset: snapshot.drawOffset
             )
             overlayView.frame = startingFrame(
                 for: snapshot,
@@ -343,11 +344,13 @@ private final class NumericTextOverlayView: PlatformView {
     private let text: String
     private let font: PlatformFont
     private let textColor: PlatformColor
+    private let drawOffset: CGPoint
 
-    init(text: String, font: PlatformFont, textColor: PlatformColor) {
+    init(text: String, font: PlatformFont, textColor: PlatformColor, drawOffset: CGPoint) {
         self.text = text
         self.font = font
         self.textColor = textColor
+        self.drawOffset = drawOffset
         super.init(frame: .zero)
         #if canImport(UIKit)
         backgroundColor = .clear
@@ -402,7 +405,7 @@ private final class NumericTextOverlayView: PlatformView {
                 .foregroundColor: textColor
             ]
         )
-        .draw(at: .zero)
+        .draw(at: drawOffset)
     }
 }
 #endif
